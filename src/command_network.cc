@@ -346,6 +346,8 @@ initialize_command_network() {
   CMD_ANY_STRING_V("network.http.capath.set",                [http_stack](auto, auto& str)   { return http_stack->set_http_capath(str); });
   CMD_ANY         ("network.http.dns_cache_timeout",         [http_stack](auto, auto)        { return http_stack->dns_timeout(); });
   CMD_ANY_VALUE_V ("network.http.dns_cache_timeout.set",     [http_stack](auto, auto& value) { return http_stack->set_dns_timeout(value); });
+  CMD_ANY         ("network.http.timeout",                   [http_stack](auto, auto)        { return http_stack->timeout(); });
+  CMD_ANY_VALUE_V ("network.http.timeout.set",                 [http_stack](auto, auto& value) { return http_stack->set_timeout(value); });
   CMD_ANY         ("network.http.current_open",              [http_stack](auto, auto)        { return http_stack->size(); });
   CMD_ANY         ("network.http.max_cache_connections",     [http_stack](auto, auto)        { return http_stack->max_cache_connections(); });
   CMD_ANY_VALUE_V ("network.http.max_cache_connections.set", [http_stack](auto, auto& value) { return http_stack->set_max_cache_connections(value); });
@@ -439,6 +441,7 @@ initialize_command_network() {
 
   rpc::rpc.mark_safe("network.http.cacert");
   rpc::rpc.mark_safe("network.http.capath");
+  rpc::rpc.mark_safe("network.http.timeout");
   rpc::rpc.mark_safe("network.proxy.global");
   rpc::rpc.mark_safe("network.proxy.http");
   rpc::rpc.mark_safe("network.scgi.dont_route");

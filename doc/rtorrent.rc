@@ -77,6 +77,12 @@
 #
 #network.port_random.set = no
 
+# HTTP request timeout in seconds for tracker announces and scrapes.
+# Use 0 to disable the override and rely on the built-in default (60s).
+# Setting a low value helps recover from hung proxy/VPN connections.
+#
+#network.http.timeout.set = 120
+
 # Set RPC type
 #network.rpc.use_xmlrpc.set = true
 #network.rpc.use_jsonrpc.set = true

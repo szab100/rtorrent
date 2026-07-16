@@ -1,0 +1,110 @@
+Title: Add configurable HTTP timeout for tracker announces/scrapes
+
+Summary
+-------
+Adds a new `network.http.timeout.set` command to rTorrent that lets users
+configure a hard timeout (in seconds) for HTTP tracker announces and scrapes.
+The default behavior is unchanged: if the setting is left at 0, libtorrent uses
+its built-in 60-second default.  Setting a finite value prevents a single hung
+proxy/VPN connection from blocking re-announces for a torrent indefinitely.
+
+Background
+----------
+When rTorrent is placed behind a SOCKS/HTTP proxy (e.g. a Gluetun + Windscribe
+setup), a tracker announce can get stuck in a half-open state: the local proxy
+accepts the connection but the upstream side is silent.  rTorrent will not send
+another announce for that tracker until the stuck request returns, while the
+tracker itself times out the peer and shows the torrent as stopped.  This can
+persist for many hours until rTorrent is restarted.
+
+Root cause of stale announces
+-------------------------------
+This work started because torrents stayed "seeding" in rTorrent but the tracker
+showed them as "stopped" after ~30-60 minutes, and the original 60s HTTP timeout
+did not explain it. Two independent issues were found in the libtorrent
+announce scheduling and curl multi-socket integration:
+
+1. When a scrape was active, `TrackerController::receive_success()` waited for
+   all activity (including scrapes) to finish before scheduling the next
+   announce. When the scrape later completed, `receive_scrape()` did not
+   reschedule the next announce, so the controller stopped scheduling announces
+   forever for that torrent.
+
+2. libcurl's multi-socket API only enforces `CURLOPT_TIMEOUT` while the event
+   loop drives it. If a connection through a proxy/VPN silently dies and
+   produces no socket events, the curl timeout could be lost and the request
+   could hang indefinitely.
+
+The libtorrent fixes guarantee that the next announce is scheduled as soon as no
+active announce is in flight, and that the curl multi-socket timeout task is
+always armed while any transfer is active.
+
+Changes
+-------
+libtorrent:
+* src/net/curl_stack.h, src/torrent/net/http_stack.{h,cc}
+  - Add `timeout()` / `set_timeout()` to `CurlStack` and `HttpStack`.
+* src/tracker/tracker_http.cc
+  - Apply the stack-wide timeout to each tracker announce and scrape.
+  - Fall back to the existing `TrackerHttp::http_timeout` (60s) when the user
+    has not configured an override.
+* test/torrent/net/test_http_stack.{cc,h}
+  - New regression test that starts a local "hanging" TCP server and verifies
+    an `HttpGet` request with a 1-second timeout actually fails instead of
+    staying stuck.
+* src/tracker/tracker_http.h
+  - Make `cleanup()` protected so test subclasses can tear down cleanly.
+* test/tracker/test_tracker_http.{cc,h}
+  - Add regression test verifying the positive default timeout.
+  - New `test_announce_timeout` that sends an actual `TrackerHttp` announce to a
+    local hanging server and checks it fails within the configured timeout.
+* test/Makefile.am
+  - Register the new test source files.
+
+rtorrent:
+* src/command_network.cc
+  - Bind `network.http.timeout` and `network.http.timeout.set` to the HTTP stack.
+  - Mark the new command as RPC-safe.
+* doc/rtorrent.rc
+  - Document the new option.
+
+Rebuild notes
+-------------
+Because the libtorrent shared library ABI changed (new public methods on
+`HttpStack`) and the rTorrent binary now links against them, you must rebuild
+**both** libtorrent and rTorrent.
+
+    cd /path/to/libtorrent
+    make install && ldconfig
+
+    cd /path/to/rtorrent
+    ./autogen.sh && ./configure && make install
+
+Restart rTorrent for the new timeout/scheduler fixes to take effect.
+
+Usage
+-----
+In `~/.rtorrent.rc`:
+
+    # Force tracker announces/scrapes to time out after 120 seconds.
+    network.http.timeout.set = 120
+
+    # 0 means "use the built-in default (60s)".
+    # network.http.timeout.set = 0
+
+Testing
+-------
+Build and run the libtorrent test suite:
+
+    cd /path/to/libtorrent-tmp
+    autoreconf -fi && ./configure && make -j"$(nproc)"
+    make check
+
+The new tests are in:
+
+    LibTorrent_Test_Torrent_Net  -> test_http_stack::test_timeout
+    LibTorrent_Test_Tracker      -> test_tracker_http::test_default_timeout
+
+For a manual end-to-end check, set `network.http.timeout.set = 5`, restart
+rTorrent, then temporarily break the proxy (e.g. pause the Gluetun container).
+Tracker announces should fail and retry within a few seconds instead of hanging.
